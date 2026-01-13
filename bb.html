@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>極速打飛盤</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a202c;
+            font-family: 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+            touch-action: manipulation;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            cursor: crosshair;
+        }
+        canvas {
+            display: block;
+        }
+        .ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            pointer-events: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            z-index: 5;
+        }
+        #start-screen {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0,0,0,0.8);
+            z-index: 20;
+            color: white;
+            transition: opacity 0.3s ease;
+        }
+        #start-screen.hidden {
+            display: none !important;
+            opacity: 0;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="ui-layer">
+        <div class="text-2xl font-bold">分數: <span id="score">0</span></div>
+        <div class="text-lg">最高紀錄: <span id="high-score">0</span></div>
+        <div class="text-xl mt-2">生命: <span id="lives">❤️❤️❤️</span></div>
+    </div>
+
+    <div id="start-screen">
+        <h1 id="main-title" class="text-5xl font-extrabold mb-6 tracking-wider text-center">極速打飛盤</h1>
+        <p id="sub-text" class="mb-8 text-gray-300 text-center px-6 text-lg">點擊飛盤來獲取分數！<br>漏掉盤子會扣除生命值。</p>
+        <button id="start-btn" class="bg-blue-600 hover:bg-blue-500 text-white px-10 py-4 rounded-full text-2xl font-bold transition-all transform hover:scale-105 active:scale-95 shadow-lg">
+            開始遊戲
+        </button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const highScoreEl = document.getElementById('high-score');
+    const livesEl = document.getElementById('lives');
+    const startScreen = document.getElementById('start-screen');
+    const startBtn = document.getElementById('start-btn');
+    const mainTitle = document.getElementById('main-title');
+    const subText = document.getElementById('sub-text');
+
+    let score = 0;
+    let highScore = localStorage.getItem('frisbee_highScore') || 0;
+    let lives = 3;
+    let gameActive = false;
+    let frisbees = [];
+    let particles = [];
+    let spawnRate = 1200;
+    let lastSpawnTime = 0;
+
+    highScoreEl.innerText = highScore;
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    class Frisbee {
+        constructor() {
+            this.radius = Math.random() * 20 + 30;
+            this.x = Math.random() * (canvas.width - this.radius * 2) + this.radius;
+            this.y = canvas.height + this.radius;
+            
+            this.vx = (Math.random() - 0.5) * 6;
+            this.vy = -(Math.random() * 6 + 12);
+            this.gravity = 0.18;
+            this.color = `hsl(${Math.random() * 360}, 80%, 60%)`;
+            this.rotation = 0;
+            this.rotationSpeed = (Math.random() - 0.5) * 0.2;
+        }
+
+        update() {
+            this.vy += this.gravity;
+            this.x += this.vx;
+            this.y += this.vy;
+            this.rotation += this.rotationSpeed;
+
+            if (this.y > canvas.height + this.radius + 10 && this.vy > 0) {
+                return true; 
+            }
+            return false;
+        }
+
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.rotate(this.rotation);
+            
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = this.color;
+
+            ctx.beginPath();
+            ctx.ellipse(0, 0, this.radius, this.radius / 3, 0, 0, Math.PI * 2);
+            ctx.fillStyle = this.color;
+            ctx.fill();
+            
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.restore();
+        }
+    }
+
+    class Particle {
+        constructor(x, y, color) {
+            this.x = x;
+            this.y = y;
+            this.color = color;
+            this.size = Math.random() * 3 + 2;
+            this.vx = (Math.random() - 0.5) * 12;
+            this.vy = (Math.random() - 0.5) * 12;
+            this.alpha = 1;
+            this.decay = Math.random() * 0.02 + 0.015;
+        }
+
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+            this.alpha -= this.decay;
+        }
+
+        draw() {
+            ctx.save();
+            ctx.globalAlpha = this.alpha;
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+    }
+
+    function createExplosion(x, y, color) {
+        for (let i = 0; i < 12; i++) {
+            particles.push(new Particle(x, y, color));
+        }
+    }
+
+    function handleClick(e) {
+        if (!gameActive) return;
+        
+        const rect = canvas.getBoundingClientRect();
+        const clientX = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+        const clientY = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+
+        for (let i = frisbees.length - 1; i >= 0; i--) {
+            const f = frisbees[i];
+            const dx = clientX - f.x;
+            const dy = clientY - f.y;
+            const distance = Math.sqrt(dx*dx + dy*dy);
+            
+            // 增加點擊判定範圍，讓手機更好操作
+            if (distance < f.radius + 25) {
+                createExplosion(f.x, f.y, f.color);
+                frisbees.splice(i, 1);
+                score += 10;
+                updateUI();
+                
+                if (score % 100 === 0 && spawnRate > 500) {
+                    spawnRate -= 100;
+                }
+                break;
+            }
+        }
+    }
+
+    canvas.addEventListener('mousedown', handleClick);
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        handleClick(e);
+    }, {passive: false});
+
+    function updateUI() {
+        scoreEl.innerText = score;
+        livesEl.innerText = '❤️'.repeat(Math.max(0, lives));
+        if (score > highScore) {
+            highScore = score;
+            highScoreEl.innerText = highScore;
+            localStorage.setItem('frisbee_highScore', highScore);
+        }
+    }
+
+    function gameOver() {
+        gameActive = false;
+        mainTitle.innerText = "遊戲結束";
+        subText.innerHTML = `最終得分: <span class='text-yellow-400 font-bold'>${score}</span><br>最高紀錄: ${highScore}`;
+        startBtn.innerText = "再玩一次";
+        startScreen.classList.remove('hidden');
+    }
+
+    function startGame() {
+        // 確保重設所有狀態
+        score = 0;
+        lives = 3;
+        frisbees = [];
+        particles = [];
+        spawnRate = 1200;
+        lastSpawnTime = performance.now();
+        gameActive = true;
+        
+        updateUI();
+        
+        // 強制隱藏 UI 畫面
+        startScreen.classList.add('hidden');
+        
+        requestAnimationFrame(gameLoop);
+    }
+
+    function gameLoop(timestamp) {
+        if (!gameActive) return;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 簡單的背景裝飾
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+        for(let i=0; i<5; i++) {
+             ctx.beginPath();
+             ctx.arc((timestamp/20 + i*100) % canvas.width, (timestamp/15 + i*200) % canvas.height, 1, 0, Math.PI*2);
+             ctx.fill();
+        }
+
+        // 生成邏輯
+        if (timestamp - lastSpawnTime > spawnRate) {
+            frisbees.push(new Frisbee());
+            lastSpawnTime = timestamp;
+        }
+
+        // 更新與繪製
+        for (let i = frisbees.length - 1; i >= 0; i--) {
+            const missed = frisbees[i].update();
+            if (missed) {
+                lives--;
+                updateUI();
+                frisbees.splice(i, 1);
+                if (lives <= 0) {
+                    gameOver();
+                    return;
+                }
+            } else {
+                frisbees[i].draw();
+            }
+        }
+
+        for (let i = particles.length - 1; i >= 0; i--) {
+            particles[i].update();
+            particles[i].draw();
+            if (particles[i].alpha <= 0) {
+                particles.splice(i, 1);
+            }
+        }
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    startBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startGame();
+    });
+
+</script>
+</body>
+</html>
